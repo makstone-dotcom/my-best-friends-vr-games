@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DON'T LOOK BEHIND YOU — VR Horror</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030406;color:#e8e8e8;font-family:Arial,sans-serif}
+canvas{display:block}#ui{position:fixed;inset:0;pointer-events:none;z-index:5}
+#top{position:absolute;top:16px;left:16px;right:16px;display:flex;justify-content:space-between;gap:12px;text-shadow:0 2px 8px #000;font-size:13px;letter-spacing:2px}
+#objective{max-width:65%;color:#ddd}#chapter{color:#a8a8a8;text-align:right}
+#message{position:absolute;left:50%;bottom:12%;transform:translateX(-50%);font-size:15px;letter-spacing:1px;text-align:center;color:#eee;text-shadow:0 2px 10px #000;max-width:80%;opacity:0;transition:opacity .3s}
+#cross{position:absolute;left:50%;top:50%;width:7px;height:7px;border:1px solid #ddd;border-radius:50%;transform:translate(-50%,-50%);opacity:.65}
+#vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 35%,rgba(0,0,0,.72) 100%);pointer-events:none}
+#menu{position:fixed;z-index:10;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.94),rgba(0,0,0,.58)),url('') center/cover;display:flex;align-items:center;padding:7vw}
+#panel{max-width:650px}h1{font-size:clamp(38px,7vw,82px);line-height:.88;letter-spacing:-3px;margin:0 0 22px;color:#eee;text-shadow:0 0 25px #8c1010}
+h1 span{color:#8d1717}p{color:#b9b9b9;line-height:1.6;max-width:580px}
+button{pointer-events:auto;background:#741414;color:white;border:1px solid #b34a4a;padding:15px 24px;font-size:14px;letter-spacing:2px;font-weight:bold;cursor:pointer;margin:8px 10px 8px 0}
+button:hover{background:#a21e1e}button.secondary{background:#17191c;border-color:#555}
+#help{font-size:12px;color:#888;margin-top:20px;line-height:1.6}
+#end{display:none;position:fixed;inset:0;z-index:20;background:#050506;align-items:center;justify-content:center;text-align:center;padding:30px}
+#end h2{font-size:42px;letter-spacing:4px;color:#a22}
+#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:4;transition:opacity .8s}
+@media(max-width:600px){#top{font-size:10px}#message{bottom:17%}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="ui"><div id="top"><div id="objective">OBJECTIVE: Find a way out.</div><div id="chapter">CHAPTER 1 — THE ARRIVAL</div></div><div id="cross"></div><div id="message"></div><div id="vignette"></div></div>
+<div id="fade"></div>
+<div id="menu"><div id="panel">
+<h1>DON'T LOOK<br><span>BEHIND YOU.</span></h1>
+<p>You wake beneath Saint Agnes Hospital. The emergency lights are dying. Something in the ward has learned the sound of your breathing.</p>
+<button id="start">ENTER THE NIGHT</button><button id="vr" class="secondary">ENTER VR</button>
+<div id="help">QUEST 3 / 3S: Open this page over HTTPS in Meta Quest Browser, then choose ENTER VR.<br>VR: Left stick walk · Right stick turn · Trigger interact/grab · Grip hold flashlight. Desktop: WASD move · Mouse look · E interact · Shift run.<br>Head tracking is supported. Take breaks if you feel discomfort.</div>
+</div></div>
+<div id="end"><div><h2 id="endingTitle">YOU DIDN'T MAKE IT</h2><p id="endingText"></p><button onclick="location.reload()">PLAY AGAIN</button></div></div>
+<script type="module">
+import * as THREE from 'three';
+
+const $=s=>document.querySelector(s);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x030508); scene.fog=new THREE.FogExp2(0x07090c,.035);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,100);
+camera.position.set(0,1.65,4);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.xr.enabled=true;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.82;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x536070,0x090707,.38));
+const ambient=new THREE.AmbientLight(0x29313b,.22);scene.add(ambient);
+const flashlight=new THREE.SpotLight(0xd9e5ff,45,18,Math.PI/7,.55,1.5);
+flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight,flashlight.target);scene.add(camera);
+const redLight=new THREE.PointLight(0x9b1010,2,8);scene.add(redLight);
+
+const mat=(c,r=.9,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+const wallMat=mat(0x34383a),floorMat=mat(0x24282a,.96),ceilingMat=mat(0x202426),metalMat=mat(0x51585b,.5,.65),rustMat=mat(0x482a25),whiteMat=mat(0x9b9a8f),darkMat=mat(0x080a0c),bloodMat=mat(0x310708);
+const boxGeo=new THREE.BoxGeometry(1,1,1);
+function cube(name,x,y,z,sx,sy,sz,material=wallMat, parent=scene){let o=new THREE.Mesh(boxGeo,material);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o}
+function point(x,y,z,color=0xffd7a0,intensity=1,dist=8){let l=new THREE.PointLight(color,intensity,dist);l.position.set(x,y,z);scene.add(l);return l}
+function label(text,x,y,z){let c=document.createElement('canvas');c.width=512;c.height=128;let g=c.getContext('2d');g.fillStyle='#ddd';g.font='bold 48px Arial';g.fillText(text,12,78);let t=new THREE.CanvasTexture(c);let m=new THREE.MeshBasicMaterial({map:t,transparent:true,side:THREE.DoubleSide});let o=new THREE.Mesh(new THREE.PlaneGeometry(2.2,.55),m);o.position.set(x,y,z);scene.add(o);return o}
+function room(cx,cz,w,d,opts={}){cube('floor',cx,.0,cz,w,.18,d,floorMat);cube('ceiling',cx,3.2,cz,w,.18,d,ceilingMat);
+ cube('wall',cx-w/2,1.6,cz,w? .18:.18,3.2,d,wallMat);cube('wall',cx+w/2,1.6,cz,.18,3.2,d,wallMat);
+ cube('wall',cx,1.6,cz-d/2,w,3.2,.18,wallMat);cube('wall',cx,1.6,cz+d/2,w,3.2,.18,wallMat);
+ for(let x=-w/2+1;x<w/2;x+=4){let l=point(cx+x,2.9,cz,0xffd5a0,.5,5);let fixture=cube('light',cx+x,3.06,cz,.9,.06,.18,mat(0x827a65));fixture.userData.light=l;}
+ return {cx,cz,w,d};}
+function corridor(x,z,w,d){room(x,z,w,d);for(let zz=z-d/2+1;zz<z+d/2;zz+=4){cube('pipe',x-w/2+.25,2.8,zz,.15,.15,3.6,metalMat);cube('pipe',x+w/2-.25,2.8,zz,.15,.15,3.6,metalMat);} }
+corridor(0,-6,7,24);
+room(0,-22,18,12);room(-13,-6,9,12);room(13,-6,9,12);room(0,-39,18,12);
+corridor(0,-31,7,8);room(-13,-23,9,12);room(13,-23,9,12);
+label('WARD 014',-2,2.5,-27);label('AUTHORIZED PERSONNEL ONLY',-5,2.5,-39);
+for(let i=0;i<18;i++){let x=(Math.random()-.5)*5.8,z=-1-Math.random()*39;let p=new THREE.Mesh(new THREE.SphereGeometry(.018,5,5),new THREE.MeshBasicMaterial({color:0xaaaaaa}));p.position.set(x,Math.random()*3,z);scene.add(p);}
+for(let i=0;i<7;i++){let x=(Math.random()-.5)*5.8,z=-3-i*5;cube('blood smear',x,.105,z,Math.random()*1.2+.3,.008,.35,bloodMat);}
+function bed(x,z){cube('bedframe',x,.6,z,2.2,.18,3,metalMat);cube('mattress',x,.78,z,2.1,.28,2.9,mat(0x77746c));cube('pillow',x,.96,z-1.05,.9,.18,.6,whiteMat);for(let dx of [-.9,.9])for(let dz of [-1.25,1.25])cube('bedleg',x+dx,.28,z+dz,.12,.55,.12,metalMat);}
+bed(-13,-6);bed(13,-6);bed(-13,-23);bed(13,-23);
+for(let i=0;i<8;i++){let x=(i%2?1:-1)*3.1,z=-12-i*3.2;cube('cabinet',x,1,z,.55,2,.6,metalMat);}
+
+const player={pos:new THREE.Vector3(0,1.65,4),yaw:0,pitch:0,speed:2.4,alive:true};
+const keys={};let locked=false,vrActive=false,flashOn=true;
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE')interact();if(e.code==='KeyF')flashOn=!flashOn;});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+renderer.domElement.addEventListener('click',()=>{if(!vrActive&&started)renderer.domElement.requestPointerLock?.();});
+document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
+document.addEventListener('mousemove',e=>{if(locked&&!vrActive){player.yaw-=e.movementX*.002;player.pitch=Math.max(-1.2,Math.min(1.2,player.pitch-e.movementY*.002));}});
+const forward=new THREE.Vector3(),right=new THREE.Vector3(),move=new THREE.Vector3();
+let started=false,gameTime=0,chapter=1,power=false,keyFound=false,recordFound=false,fuseFound=false,doorOpen=false,monsterMode='patrol',lastSeen=new THREE.Vector3(0,0,-10),monsterDistance=99,scareCooldown=0,hideSpot=false,ending=false;
+const interactables=[];
+function item(name,x,y,z,color,action){let o=new THREE.Mesh(new THREE.BoxGeometry(.25,.25,.25),mat(color,.4,.2));o.position.set(x,y,z);o.castShadow=true;scene.add(o);o.userData={name,action,used:false};interactables.push(o);return o;}
+item('Ward key',-13,.95,-6,0xd0ad43,()=>{keyFound=true;objective('Find the electrical room.');say('A brass key. The tag reads: LOWER WARD.');});
+item('Patient record',13,1.2,-6,0xeeeecc,()=>{recordFound=true;say('PATIENT 014 — “It reacts when observed. Do not let it reach the mirrors.”');});
+item('Fuse',-13,1.2,-23,0x5aa6b9,()=>{fuseFound=true;objective('Restore power at the breaker in the central ward.');say('A ceramic fuse. Something taps from inside the wall.');});
+item('Breaker',0,1.1,-22,0x45aaff,()=>{if(!fuseFound){say('The breaker is missing a fuse.');return;}power=true;objective('Unlock the restricted laboratory.');say('Power restored. A door unlocks somewhere below.');});
+item('Exit control',0,1.2,-39,0x55cc77,()=>{if(!keyFound||!power||!recordFound){say('The exit is sealed. You are missing something.');return;}finish(recordFound?'truth':'escape');});
+function objective(t){$('#objective').textContent='OBJECTIVE: '+t;}
+let msgTimer=0;function say(t){$('#message').textContent=t;$('#message').style.opacity=1;msgTimer=4;}
+function interact(){if(!started||ending)return;let origin=camera.getWorldPosition(new THREE.Vector3()),dir=new THREE.Vector3(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));let ray=new THREE.Raycaster(origin,dir,0,2.5);let hits=ray.intersectObjects(interactables,false);if(hits.length){let o=hits[0].object;if(!o.userData.used){o.userData.used=true;o.visible=false;o.userData.action();}else say('Nothing else here.');return;}
+ let near=scene.children.find(o=>o.name==='door'&&o.position.distanceTo(camera.position)<2.5);if(near){doorOpen=true;near.rotation.y=Math.PI/2;say('The door groans open.');}}
+function makeMonster(){let root=new THREE.Group();root.position.set(0,0,-30);scene.add(root);
+ const skin=mat(0xb9b7ae,.95),black=mat(0x050506),eye= new THREE.MeshBasicMaterial({color:0x9c1010});
+ function limb(a,b,r1,r2){let d=new THREE.Vector3().subVectors(b,a),m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,d.length(),8),skin);m.position.copy(a).add(b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());m.castShadow=true;root.add(m);return m;}
+ let torso=cube('torso',0,1.55,0,.58,1.15,.34,skin,root);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.29,12,10),skin);head.position.set(0,2.35,-.02);head.scale.set(.82,1.2,.85);head.castShadow=true;root.add(head);
+ let jaw=cube('jaw',0,2.14,-.23,.28,.12,.12,black,root);
+ for(let x of [-.105,.105]){let e=new THREE.Mesh(new THREE.SphereGeometry(.045,8,8),eye);e.position.set(x,2.39,-.265);root.add(e);}
+ limb(new THREE.Vector3(-.22,1.95,0),new THREE.Vector3(-.62,.55,-.04),.14,.07);limb(new THREE.Vector3(.22,1.95,0),new THREE.Vector3(.66,.45,-.03),.14,.06);
+ limb(new THREE.Vector3(-.16,1.1,0),new THREE.Vector3(-.2,.12,0),.16,.08);limb(new THREE.Vector3(.16,1.1,0),new THREE.Vector3(.25,.12,0),.16,.08);
+ root.userData={head,torso};return root;}
+const patient=makeMonster();patient.visible=false;
+const watcher=makeMonster();watcher.scale.set(.72,.72,.72);watcher.visible=false;
+const crawler=new THREE.Group();scene.add(crawler);crawler.visible=false;
+for(let i=0;i<4;i++){let part=new THREE.Mesh(new THREE.SphereGeometry(.22,8,8),mat(0x99958d));part.position.set((i-1.5)*.27,.3,0);crawler.add(part);}
+function placeMonsterBehind(m){let dir=new THREE.Vector3(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));m.position.copy(camera.position).addScaledVector(dir,-3.2);m.position.y=0;m.lookAt(camera.position.x,1.3,camera.position.z);}
+function distanceToPlayer(o){return o.position.distanceTo(camera.position);}
+function monsterUpdate(dt){let target=new THREE.Vector3(camera.position.x,0,camera.position.z);let to=target.clone().sub(patient.position);let dist=to.length();monsterDistance=dist;
+ let forwardDir=new THREE.Vector3(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));let toMonster=patient.position.clone().sub(camera.position).normalize();let seen=forwardDir.dot(toMonster)>.78&&dist<17;
+ if(seen&&dist<13){monsterMode='watch';lastSeen.copy(target);}else if(dist<11){monsterMode='chase';lastSeen.copy(target);}else if(monsterMode==='chase'&&dist>15)monsterMode='search';
+ if(monsterMode==='patrol'){patient.visible=gameTime>18&&Math.sin(gameTime*.23)>.25;let patrol=new THREE.Vector3(0,0,-18+Math.sin(gameTime*.12)*9);patient.position.lerp(patrol,dt*.18);}
+ if(monsterMode==='watch'){patient.visible=true;patient.lookAt(camera.position.x,1.5,camera.position.z);if(dist>10)patient.position.lerp(new THREE.Vector3(0,0,-18),dt*.2);}
+ if(monsterMode==='chase'||monsterMode==='search'){patient.visible=true;let dest=monsterMode==='chase'?target:lastSeen;let d=dest.clone().sub(patient.position);if(d.length()>.5)patient.position.addScaledVector(d.normalize(),dt*(monsterMode==='chase'?2.25:1.15));patient.lookAt(camera.position.x,1.4,camera.position.z);}
+ if(patient.visible){patient.position.y=Math.sin(gameTime*4)*.035;patient.userData.head.rotation.z=Math.sin(gameTime*1.7)*.12;}
+ if(dist<1.25&&patient.visible)finish('caught');
+ if(!seen&&gameTime>32&&Math.random()<dt*.012&&dist>8){placeMonsterBehind(patient);patient.visible=true;monsterMode='watch';say('A breath brushes the back of your neck.');}
+ // Watcher moves only while not in view.
+ let wd=watcher.position.distanceTo(target);let watcherSeen=forwardDir.dot(watcher.position.clone().sub(camera.position).normalize())>.88;
+ if(gameTime>65&&wd>2){watcher.visible=true;if(!watcherSeen){let v=target.clone().sub(watcher.position);watcher.position.addScaledVector(v.normalize(),dt*1.0);}else watcher.lookAt(camera.position);}
+ if(watcher.visible&&wd<1.2)finish('caught');
+ // Crawler appears briefly near bed zone.
+ if(gameTime>90&&Math.random()<dt*.006){crawler.visible=true;crawler.position.set(camera.position.x+ (Math.random()-.5)*4,.15,camera.position.z-5);say('Something skitters beneath the beds.');}
+ if(crawler.visible){crawler.position.z+=dt*1.7;if(crawler.position.distanceTo(camera.position)<1)finish('caught');if(crawler.position.z>camera.position.z+1)crawler.visible=false;}
+}
+function horror(dt){scareCooldown-=dt;if(scareCooldown<=0&&gameTime>12){let r=Math.random();if(r<.13){let lights=scene.children.filter(o=>o.name==='light');lights.forEach(o=>{if(o.userData.light)o.userData.light.intensity=0;});setTimeout(()=>lights.forEach(o=>{if(o.userData.light)o.userData.light.intensity=.5;}),900);say('The lights die. Do not move.');scareCooldown=18+Math.random()*18;}
+ else if(r<.24){say(['A child whispers your name.','Metal scrapes along the ceiling.','A door slams somewhere behind you.','“Please… don’t let it see me.”'][Math.floor(Math.random()*4)]);scareCooldown=14+Math.random()*18;}
+ else if(r<.29&&monsterDistance>5){placeMonsterBehind(watcher);watcher.visible=true;scareCooldown=25;}
+ }}
+// Procedural spatial sound effects, no external audio files required.
+let audioCtx=null,master=null;
+function audioStart(){if(audioCtx)return;audioCtx=new (window.AudioContext||window.webkitAudioContext)();master=audioCtx.createGain();master.gain.value=.28;master.connect(audioCtx.destination);
+ const osc=audioCtx.createOscillator(),gain=audioCtx.createGain();osc.type='sawtooth';osc.frequency.value=47;gain.gain.value=.035;osc.connect(gain);gain.connect(master);osc.start();
+ const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*2,audioCtx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*.12;
+ const noise=audioCtx.createBufferSource();noise.buffer=buffer;noise.loop=true;let filter=audioCtx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=180;let ng=audioCtx.createGain();ng.gain.value=.18;noise.connect(filter);filter.connect(ng);ng.connect(master);noise.start();
+}
+function sting(freq=90,dur=.5){if(!audioCtx)return;let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.setValueAtTime(freq,audioCtx.currentTime);o.frequency.exponentialRampToValueAtTime(Math.max(25,freq*.35),audioCtx.currentTime+dur);g.gain.setValueAtTime(.001,audioCtx.currentTime);g.gain.exponentialRampToValueAtTime(.3,audioCtx.currentTime+.04);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+dur);o.connect(g);g.connect(master);o.start();o.stop(audioCtx.currentTime+dur);}
+function finish(type){if(ending)return;ending=true;$('#end').style.display='flex';if(type==='caught'){sting(45,2);$('#endingTitle').textContent='IT WAS BEHIND YOU';$('#endingText').textContent='The Patient learned your footsteps. Your file is now marked: PATIENT 015.';}
+ else{$('#endingTitle').textContent='THE SURFACE IS NOT SAFE';$('#endingText').textContent=type==='truth'?'You recovered the truth about Patient 014. The hospital was not treating the patients. It was teaching them to hunt. You escaped—with the recording.':'You escaped the lower ward, but left the patient records behind. Somewhere below, something is still breathing.';}}
+let xrSession=null;
+async function enterVR(){try{if(!navigator.xr)throw new Error('WebXR is not available in this browser. Open the game in Meta Quest Browser over HTTPS.');let ok=await navigator.xr.isSessionSupported('immersive-vr');if(!ok)throw new Error('Immersive VR is not supported here.');await startGame();xrSession=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});await renderer.xr.setSession(xrSession);vrActive=true;$('#menu').style.display='none';}catch(e){say(e.message);}}
+$('#vr').addEventListener('click',enterVR);
+$('#start').addEventListener('click',async()=>{await startGame();$('#menu').style.display='none';});
+async function startGame(){if(started)return;started=true;audioStart();say('Find the ward key. Keep your light steady.');objective('Search the patient rooms for the ward key.');}
+function xrControls(dt){let session=renderer.xr.getSession();if(!session)return;let sources=session.inputSources;for(let s of sources){if(!s.gamepad)continue;let a=s.gamepad.axes;let handed=s.handedness;
+ if(handed==='left'&&a.length>=4){move.x+=a[2]||0;move.z+=a[3]||0;}
+ if(handed==='right'&&a.length>=4){player.yaw-=(a[2]||0)*dt*1.8;}
+ if(s.gamepad.buttons?.[0]?.pressed){} if(s.gamepad.buttons?.[4]?.pressed)flashOn=true;
+ }}
+function update(dt){if(!started||ending)return;gameTime+=dt;if(msgTimer>0){msgTimer-=dt;if(msgTimer<=0)$('#message').style.opacity=0;}
+ move.set(0,0,0);if(vrActive){xrControls(dt);}else{if(keys.KeyW||keys.ArrowUp)move.z-=1;if(keys.KeyS||keys.ArrowDown)move.z+=1;if(keys.KeyA||keys.ArrowLeft)move.x-=1;if(keys.KeyD||keys.ArrowRight)move.x+=1;}
+ let q=vrActive?camera.quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(player.pitch,player.yaw,0,'YXZ'));let yawDir=new THREE.Vector3(0,0,-1).applyQuaternion(q);yawDir.y=0;yawDir.normalize();right.set(-yawDir.z,0,yawDir.x);
+ forward.copy(yawDir).multiplyScalar(-move.z);forward.addScaledVector(right,move.x);if(forward.length()>1)forward.normalize();
+ let running=keys.ShiftLeft&&!vrActive;let speed=running?3.8:2.4;
+ if(vrActive){let rig=renderer.xr.getCamera();let head=rig.getWorldDirection(new THREE.Vector3());head.y=0;if(head.lengthSq()>.1)head.normalize();let side=new THREE.Vector3(-head.z,0,head.x);let mv=head.clone().multiplyScalar(-move.z).addScaledVector(side,move.x);if(mv.length()>1)mv.normalize();camera.position.addScaledVector(mv,speed*dt);}
+ else{camera.position.addScaledVector(forward,speed*dt);camera.position.y=1.65;camera.rotation.set(player.pitch,player.yaw,0,'YXZ');}
+ camera.position.x=THREE.MathUtils.clamp(camera.position.x,-16,16);camera.position.z=THREE.MathUtils.clamp(camera.position.z,-43,7);
+ flashlight.intensity=flashOn?45:0;redLight.position.set(Math.sin(gameTime*.4)*2,2.6,-16);
+ monsterUpdate(dt);horror(dt);
+ if(gameTime>140&&chapter===1){chapter=2;$('#chapter').textContent='CHAPTER 2 — THE LOWER WARD';say('The intercom crackles: “Patient 014 is awake.”');}
+}
+let prev=performance.now();renderer.setAnimationLoop(()=>{let now=performance.now(),dt=Math.min((now-prev)/1000,.05);prev=now;update(dt);renderer.render(scene,camera);});
+</script>
+</body></html>
